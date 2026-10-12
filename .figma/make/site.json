@@ -1,0 +1,10 @@
+{
+  "description": "Upload vehicle images to receive AI-driven damage detection, repair cost estimates, and detailed inspection reports for informed decision-making.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

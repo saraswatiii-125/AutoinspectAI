@@ -1,0 +1,92 @@
+export type Screen = "login" | "dashboard" | "my-vehicles" | "vehicle-detail" | "new-inspection" | "inspection-results" | "inspection-history" | "reports" | "repair-estimates" | "ai-assistant" | "analytics" | "settings"
+
+export type Severity = "minor" | "moderate" | "severe"
+export type UserRole = "customer" | "inspector" | "admin"
+
+export interface User {
+  id: string
+  name: string
+  email: string
+  role: UserRole
+  avatar?: string
+}
+
+export interface BBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface Damage {
+  id: string
+  part: string
+  type: string
+  severity: Severity
+  confidence: number
+  costMin: number
+  costMax: number
+  recommendation: string
+  bbox: BBox
+  imageIndex: number
+}
+
+export interface InspectionImage {
+  label: string
+  url: string
+  damages: string[]
+}
+
+export interface Inspection {
+  id: string
+  vehicleId: string
+  date: string
+  status: "completed" | "processing" | "pending"
+  damages: Damage[]
+  images: InspectionImage[]
+  overallScore: number
+  totalCostMin: number
+  totalCostMax: number
+  aiInsights: string[]
+}
+
+export interface Vehicle {
+  id: string
+  make: string
+  model: string
+  year: number
+  registration: string
+  color: string
+  image: string
+  inspections: string[]
+  healthScore: number
+  latestInspectionDate?: string
+}
+
+export interface VehicleFormData {
+  make: string
+  model: string
+  year: number
+  registration: string
+  color: string
+  image: string
+}
+
+export interface ChatMessage {
+  id: string
+  role: "user" | "assistant"
+  content: string
+  timestamp: string
+}
+
+export interface AppState {
+  currentScreen: Screen
+  selectedVehicleId: string | null
+  selectedInspectionId: string | null
+  user: User
+  inspectionStep: number
+  setScreen: (screen: Screen) => void
+  setSelectedVehicle: (id: string | null) => void
+  setSelectedInspection: (id: string | null) => void
+  setInspectionStep: (step: number) => void
+}
