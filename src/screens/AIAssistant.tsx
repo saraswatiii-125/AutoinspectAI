@@ -405,11 +405,12 @@ export default function AIAssistant({
                     style={{ color: "#2d3d55" }}
                   >
                     {msg.timestamp}
+
                   </span>
                 </div>
               </div>
             ))}
-
+            
             {typing && (
               <div className="flex gap-3">
                 <div
@@ -657,3 +658,4 @@ export default function AIAssistant({
     </div>
   )
 }
+

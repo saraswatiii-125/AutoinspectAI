@@ -112,12 +112,11 @@ export default function Dashboard({
   const vehicleInspections = allInspections.filter(
     (i) => i.vehicleId === vehicle.id,
   )
-  const inspection = vehicleInspections[0] ?? allInspections[0]
-
-  const totalCost = allInspections.reduce(
-    (acc, i) => acc + (i.totalCostMin + i.totalCostMax) / 2,
-    0,
+  // Retrieve the most recent inspection for the selected vehicle
+  const sortedVehicleInspections = [...vehicleInspections].sort(
+    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
   )
+  const inspection = sortedVehicleInspections[0] ?? null
 
   const damages = inspection?.damages ?? []
   const totalDamages = damages.length
@@ -125,8 +124,9 @@ export default function Dashboard({
   const severeDamages = damages.filter((d) => d.severity === "severe").length
   const minorDamages = damages.filter((d) => d.severity === "minor").length
 
-  const conditionText =
-    severeDamages > 0
+  const conditionText = !inspection
+    ? "No Inspections Recorded • Vehicle in Great Health"
+    : severeDamages > 0
       ? "Critical Safety Attention Required"
       : moderateDamages > 0
         ? "Moderate Attention Required"
@@ -134,8 +134,9 @@ export default function Dashboard({
           ? "Minor Cosmetic Wear"
           : "Vehicle in Great Health"
 
-  const conditionColor =
-    severeDamages > 0
+  const conditionColor = !inspection
+    ? "#22c55e"
+    : severeDamages > 0
       ? "#ef4444"
       : moderateDamages > 0
         ? "#f97316"
@@ -187,14 +188,18 @@ export default function Dashboard({
     },
     {
       label: "Avg Health Score",
-      value: `${vehicle.healthScore}`,
+      value: `${inspection?.overallScore ?? vehicle.healthScore ?? 100}`,
       sub: "Current vehicle",
       trend: "up",
     },
     {
       label: "Est. Repair Costs",
-      value: `₹${(totalCost / 1000).toFixed(0)}K`,
-      sub: "Across all vehicles",
+      value: inspection
+        ? `₹${((inspection.totalCostMin + inspection.totalCostMax) / 2000).toFixed(0)}K`
+        : "₹0",
+      sub: inspection
+        ? `${vehicle.make} ${vehicle.model} est.`
+        : "No repairs needed",
       trend: "down",
     },
   ]
@@ -217,10 +222,10 @@ export default function Dashboard({
               color: "#38bdf8",
             }}
           >
-            DEMO ESTIMATES
+            DEMO DATA
           </span>
           <p className="text-xs font-body" style={{ color: "#94a3b8" }}>
-            Inspection metrics, damage hotspots, and cost estimates are simulated demo predictions for preview.
+            Inspection metrics, damage hotspots, and repair costs are demo data, not real AI predictions.
           </p>
         </div>
         <span
@@ -228,6 +233,9 @@ export default function Dashboard({
           style={{ color: "#4b5d7a" }}
         >
           Vehicle: {vehicle.make} {vehicle.model}
+          {inspection
+            ? ` • #${inspection.id.toUpperCase()}`
+            : " • No inspection data"}
         </span>
       </div>
 
@@ -327,17 +335,32 @@ export default function Dashboard({
             >
               {vehicle.make} {vehicle.model} • {vehicle.year} •{" "}
               {vehicle.registration}
+              {inspection
+                ? ` • Inspection #${inspection.id.toUpperCase()}`
+                : " • No inspections recorded"}
             </p>
           </div>
           <button
             onClick={() => {
-              setSelectedInspection(inspection.id)
-              setScreen("inspection-results")
+              if (inspection) {
+                setSelectedInspection(inspection.id)
+                setScreen("inspection-results")
+              } else {
+                setScreen("new-inspection")
+              }
             }}
             className="flex items-center gap-1.5 text-xs font-600 font-body transition-colors cursor-pointer hover:underline"
             style={{ color: "#0ea5e9" }}
           >
-            View Full Results <IconChevronRight size={13} />
+            {inspection ? (
+              <>
+                View Full Results <IconChevronRight size={13} />
+              </>
+            ) : (
+              <>
+                Start Inspection <IconChevronRight size={13} />
+              </>
+            )}
           </button>
         </div>
 
@@ -462,7 +485,9 @@ export default function Dashboard({
               >
                 AI INSPECTION SUMMARY
               </p>
-              <ScoreRing score={inspection.overallScore} />
+              <ScoreRing
+                score={inspection?.overallScore ?? vehicle.healthScore ?? 100}
+              />
               <p
                 className="text-xs font-body mt-2 font-600"
                 style={{ color: conditionColor }}
@@ -521,19 +546,36 @@ export default function Dashboard({
                 border: "1px solid rgba(14,165,233,0.15)",
               }}
             >
-              <p
-                className="text-[10px] font-mono-data mb-1"
-                style={{ color: "#4b5d7a" }}
-              >
-                ESTIMATED REPAIR RANGE
-              </p>
+              <div className="flex items-center justify-between mb-1">
+                <p
+                  className="text-[10px] font-mono-data"
+                  style={{ color: "#4b5d7a" }}
+                >
+                  ESTIMATED REPAIR RANGE
+                </p>
+                <span
+                  className="text-[9px] font-mono-data px-1.5 py-0.5 rounded"
+                  style={{
+                    background: "rgba(14,165,233,0.15)",
+                    color: "#38bdf8",
+                  }}
+                >
+                  DEMO DATA
+                </span>
+              </div>
               <div
                 className="font-display font-800 text-lg"
                 style={{ color: "#38bdf8" }}
               >
-                ₹{((inspection?.totalCostMin ?? 0) / 1000).toFixed(0)},000 – ₹
-                {((inspection?.totalCostMax ?? 0) / 1000).toFixed(0)},000
+                {inspection
+                  ? `₹${((inspection.totalCostMin ?? 0) / 1000).toFixed(0)},000 – ₹${((inspection.totalCostMax ?? 0) / 1000).toFixed(0)},000`
+                  : "₹0 – No Repairs Needed"}
               </div>
+              <p className="text-[10.5px] font-body mt-1 text-slate-400">
+                {inspection
+                  ? `Simulated estimates for #${inspection.id.toUpperCase()} • Not real AI predictions`
+                  : "No pending damages recorded"}
+              </p>
               <div
                 className="mt-2 rounded-full overflow-hidden"
                 style={{ height: 4, background: "rgba(255,255,255,0.06)" }}
@@ -541,7 +583,7 @@ export default function Dashboard({
                 <div
                   className="h-full rounded-full"
                   style={{
-                    width: `${Math.min(100, Math.max(10, ((inspection?.totalCostMax ?? 0) / 40000) * 100))}%`,
+                    width: `${inspection ? Math.min(100, Math.max(10, ((inspection.totalCostMax ?? 0) / 40000) * 100)) : 0}%`,
                     background: "linear-gradient(90deg, #0ea5e9, #06b6d4)",
                   }}
                 />
@@ -550,15 +592,19 @@ export default function Dashboard({
 
             <button
               onClick={() => {
-                setSelectedInspection(inspection.id)
-                setScreen("inspection-results")
+                if (inspection) {
+                  setSelectedInspection(inspection.id)
+                  setScreen("inspection-results")
+                } else {
+                  setScreen("new-inspection")
+                }
               }}
               className="w-full py-2.5 rounded-xl text-sm font-600 font-body text-white transition-all hover:opacity-90 cursor-pointer"
               style={{
                 background: "linear-gradient(135deg, #0ea5e9, #06b6d4)",
               }}
             >
-              View Full Analysis
+              {inspection ? "View Full Analysis" : "Start New Inspection"}
             </button>
           </div>
         </div>
@@ -623,7 +669,11 @@ export default function Dashboard({
                     style={{ width: 64, height: 44, background: "#080f1e" }}
                   >
                     <img
-                      src={`${v.image}&w=128&h=88`}
+                      src={
+                        v.image.includes("images.unsplash.com")
+                          ? `${v.image.split("?")[0]}?w=128&h=88&fit=crop&auto=format`
+                          : v.image
+                      }
                       alt={v.model}
                       className="w-full h-full object-cover"
                     />
