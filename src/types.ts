@@ -90,3 +90,49 @@ export interface AppState {
   setSelectedInspection: (id: string | null) => void
   setInspectionStep: (step: number) => void
 }
+
+// API Service Layer DTOs for FastAPI Integration
+export interface CreateVehicleRequest {
+  make: string
+  model: string
+  year: number
+  registration: string
+  color: string
+  image: string
+}
+
+export interface UpdateVehicleRequest {
+  make?: string
+  model?: string
+  year?: number
+  registration?: string
+  color?: string
+  image?: string
+  healthScore?: number
+  latestInspectionDate?: string
+}
+
+export interface CreateInspectionRequest {
+  vehicleId: string
+  date?: string
+  status?: "completed" | "processing" | "pending"
+  damages?: Damage[]
+  images?: InspectionImage[]
+  overallScore?: number
+  totalCostMin?: number
+  totalCostMax?: number
+  aiInsights?: string[]
+}
+
+export interface DeleteResponse {
+  success: boolean
+  id: string
+  message?: string
+}
+
+export interface ApiErrorDetail {
+  detail?: string | Array<{ loc?: (string | number)[]; msg?: string; type?: string }>
+  message?: string
+  status?: number
+}
+
