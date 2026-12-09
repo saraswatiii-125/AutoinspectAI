@@ -1,0 +1,327 @@
+name: AutoInspect AI CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  backend-ci:
+    name: Backend Test & Validation
+    runs-on: ubuntu-latest
+    env:
+      TESTING: "1"
+      DATABASE_URL: "postgresql+psycopg://ci_test:ci_test@127.0.0.1:5432/autoinspect_ci_test"
+      JWT_SECRET_KEY: "ci-test-only-jwt-secret-key-at-least-32-chars"
+      JWT_ALGORITHM: "HS256"
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: "code of UI/backend/requirements.txt"
+
+      - name: Install Backend Dependencies
+        working-directory: "code of UI/backend"
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify FastAPI Application Import
+        working-directory: "code of UI/backend"
+        run: |
+          python -c "from app.main import app; print(f'Loaded {app.title} with {len(app.routes)} routes')"
+
+      - name: Run Backend Automated Tests
+        working-directory: "code of UI/backend"
+        run: |
+          python -m unittest test_security_hardening.py -v
+          python -m unittest test_backend.py -v
+
+      - name: Report Backend CI Status
+        if: always()
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "### Backend CI: PASSED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Backend CI: FAILED" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  frontend-ci:
+    name: Frontend Test & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "code of UI/package-lock.json"
+
+      - name: Install Frontend Dependencies
+        working-directory: "code of UI"
+        run: npm ci
+
+      - name: Run TypeScript Type Check
+        working-directory: "code of UI"
+        run: npx tsc --noEmit
+
+      - name: Run Frontend Automated Tests
+        working-directory: "code of UI"
+        run: npm test
+
+      - name: Build Frontend Production Bundle
+        working-directory: "code of UI"
+        env:
+          VITE_API_BASE_URL: "/"
+        run: npm run build
+
+      - name: Report Frontend CI Status
+        if: always()
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "### Frontend CI: PASSED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Frontend CI: FAILED" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  docker-build-and-push:
+    name: Docker Build & Push to Docker Hub
+    runs-on: ubuntu-latest
+    needs: [backend-ci, frontend-ci]
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Validate Docker Compose Configuration
+        env:
+          DATABASE_URL: "postgresql+psycopg://ci_test:ci_test@127.0.0.1:5432/autoinspect_ci_test"
+          JWT_SECRET_KEY: "ci-test-only-jwt-secret-key-at-least-32-chars"
+          DOCKER_USERNAME: "ci-preview"
+        run: docker compose config --quiet
+
+      - name: Check Docker Hub Credentials (Main Branch Push)
+        id: docker_creds
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+        run: |
+          if [ -z "$DOCKER_USERNAME" ] || [ -z "$DOCKER_PASSWORD" ]; then
+            echo "::error::DOCKER_USERNAME and DOCKER_PASSWORD GitHub secrets must be configured before pushing images to Docker Hub."
+            exit 1
+          fi
+          echo "namespace=${DOCKER_USERNAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Set Local Image Namespace for PRs
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        id: pr_namespace
+        run: echo "namespace=autoinspect-ci" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and Push Backend Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: "./code of UI/backend"
+          file: "./code of UI/backend/Dockerfile"
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ${{ steps.docker_creds.outputs.namespace || steps.pr_namespace.outputs.namespace }}/autoinspect-backend:latest
+            ${{ steps.docker_creds.outputs.namespace || steps.pr_namespace.outputs.namespace }}/autoinspect-backend:${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build and Push Frontend Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: "./code of UI"
+          file: "./code of UI/Dockerfile"
+          build-args: |
+            VITE_API_BASE_URL=/
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ${{ steps.docker_creds.outputs.namespace || steps.pr_namespace.outputs.namespace }}/autoinspect-frontend:latest
+            ${{ steps.docker_creds.outputs.namespace || steps.pr_namespace.outputs.namespace }}/autoinspect-frontend:${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Report Docker Build Status
+        if: always()
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "### Docker Build & Registry Push: PASSED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Docker Build & Registry Push: FAILED" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  deploy-ubuntu-vm:
+    name: Deploy to Ubuntu VM
+    runs-on: ubuntu-latest
+    needs: [backend-ci, frontend-ci, docker-build-and-push]
+    # Enable automated CD by setting repository variable ENABLE_CD=true after provisioning the Ubuntu VM & secrets
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_CD == 'true'
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Validate Deployment Secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          for var in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DOCKER_USERNAME DOCKER_PASSWORD DATABASE_URL JWT_SECRET_KEY; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Required secret $var is missing for CD deployment."
+              exit 1
+            fi
+          done
+
+      - name: Configure SSH Agent
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload Docker Compose Configuration
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/autoinspect' }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_PATH}'"
+          scp -i ~/.ssh/deploy_key -P "$DEPLOY_PORT" docker-compose.yml "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/docker-compose.yml"
+
+      - name: Deploy Containers & Verify Health on Ubuntu VM
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/autoinspect' }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DB_DISABLE_PREPARED_STATEMENTS: ${{ secrets.DB_DISABLE_PREPARED_STATEMENTS || 'false' }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY }}
+          CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+          ALLOWED_HOSTS: ${{ secrets.ALLOWED_HOSTS }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # Build .env securely on remote VM via stdin without echoing secret values to logs
+          {
+            printf 'DATABASE_URL=%s\n' "$DATABASE_URL"
+            printf 'DB_DISABLE_PREPARED_STATEMENTS=%s\n' "$DB_DISABLE_PREPARED_STATEMENTS"
+            printf 'JWT_SECRET_KEY=%s\n' "$JWT_SECRET_KEY"
+            printf 'JWT_ALGORITHM=HS256\n'
+            printf 'ACCESS_TOKEN_EXPIRE_MINUTES=60\n'
+            printf 'CORS_ORIGINS=%s\n' "${CORS_ORIGINS:-http://${DEPLOY_HOST},http://localhost}"
+            printf 'ALLOWED_HOSTS=%s\n' "${ALLOWED_HOSTS:-${DEPLOY_HOST},localhost,127.0.0.1,backend}"
+            printf 'VITE_API_BASE_URL=/\n'
+            printf 'FRONTEND_PORT=80\n'
+            printf 'BACKEND_PORT=8000\n'
+            printf 'DOCKER_USERNAME=%s\n' "$DOCKER_USERNAME"
+            printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG"
+          } | ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cat > '${DEPLOY_PATH}/.env' && chmod 600 '${DEPLOY_PATH}/.env'"
+
+          # Authenticate to Docker Hub, pull images, restart containers, and verify health
+          printf '%s' "$DOCKER_PASSWORD" | ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "docker login -u '${DOCKER_USERNAME}' --password-stdin"
+
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s -- "$DEPLOY_PATH" <<'REMOTE_SCRIPT'
+            set -euo pipefail
+            DEPLOY_PATH="$1"
+            cd "$DEPLOY_PATH"
+
+            docker compose pull
+            docker compose up -d --no-build --remove-orphans
+
+            echo "Waiting for backend and frontend health endpoints..."
+            BACKEND_OK=0
+            for i in $(seq 1 20); do
+              if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+                BACKEND_OK=1
+                break
+              fi
+              sleep 3
+            done
+            if [ "$BACKEND_OK" -ne 1 ]; then
+              echo "Backend health check failed!"
+              docker compose logs --tail=50 backend
+              exit 1
+            fi
+
+            FRONTEND_OK=0
+            for i in $(seq 1 15); do
+              if curl -fsS http://127.0.0.1/nginx-health >/dev/null 2>&1 && curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
+                FRONTEND_OK=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$FRONTEND_OK" -ne 1 ]; then
+              echo "Frontend or Nginx API proxy health check failed!"
+              docker compose logs --tail=50 frontend
+              exit 1
+            fi
+
+            docker image prune -f >/dev/null 2>&1 || true
+            docker compose ps
+            echo "Deployment verified successfully."
+          REMOTE_SCRIPT
+
+      - name: Cleanup SSH Key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
+
+      - name: Report Deployment Status
+        if: always()
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "### Ubuntu VM Deployment: PASSED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Ubuntu VM Deployment: FAILED" >> "$GITHUB_STEP_SUMMARY"
+          fi

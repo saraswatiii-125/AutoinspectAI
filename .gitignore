@@ -1,0 +1,52 @@
+# Environment & Secrets (NEVER commit real credentials)
+.env
+.env.*
+!.env.example
+!code of UI/.env.example
+!code of UI/backend/.env.example
+*.pem
+*.key
+
+# Node.js / Frontend
+node_modules/
+dist/
+build/
+.vite/
+.cache/
+*.tsbuildinfo
+*-debug.log*
+logs/
+*.log
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+vendor/
+vendor_backup/
+
+# Local SQLite, Database Dumps & Backup Archives
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.zip
+autoinspect_backup_verified.*
+autoinspect_complete_backup*
+
+# Redundant / Temporary Workspace Artifacts
+UI/
+of
+.tmp-*
+.claude-replay.*
+
+# Platform / IDE / OS
+/.plugins/
+/.opencode-skills/
+/.figma/design-context/
+code of UI/.figma/design-context/
+.DS_Store
+Thumbs.db

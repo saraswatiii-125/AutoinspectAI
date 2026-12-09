@@ -1,0 +1,71 @@
+1. Verification of Ports and Endpoints
+
+Safe live GET requests were executed against both ports:
+
+A. Frontend (http://localhost:8443): ACTIVE (HTTP 200)
+http
+GET http://localhost:8443/
+HTTP/1.1 200 OK
+Content-Type: text/html
+Content-Length: 1064
+...
+<title>Figma Make App</title>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+
+The Vite development server is actively running and serving the React frontend.
+
+B. Backend API (http://127.0.0.1:8000/api/vehicles): OFFLINE (Connection Refused)
+bash
+curl.exe -i http://127.0.0.1:8000/api/vehicles
+curl: (7) Failed to connect to 127.0.0.1:8000 after 2037 ms: Could not connect to server
+
+The FastAPI backend process is currently not running on port 8000.
+
+2. Live Frontend Behavior Analysis
+
+When you navigate to http://localhost:8443:
+
+src/App.tsx initializes vehiclesList from localStorage (autoinspect_vehicles), falling back to initialVehicles in src/data.ts.
+The useEffect hook triggers api.fetchVehicles(), dispatching: GET http://127.0.0.1:8000/api/vehicles
+Because port 8000 is offline, this fetch request is rejected with net::ERR_CONNECTION_REFUSED.
+Promise.allSettled catches the rejection, and the app gracefully remains on its initial cached state without crashing.
+3. Comparison: SQLite vs. LocalStorage vs. Hardcoded Demo Data
+Attribute	SQLite Database (backend/autoinspect.db)	Browser localStorage (autoinspect_vehicles)	Hardcoded Seed (src/data.ts)
+Total Vehicles	5 vehicles	Typically 3 vehicles (unless custom ones were added in the browser)	3 vehicles
+Vehicle 1	v_1791802108464: Maruti Suzuki Swift (MH13AB1234)	Not present unless synced	Not present
+Vehicle 2	v_1791802090177: string string (string)	Not present unless synced	Not present
+Vehicle 3	v3: Hyundai Creta (DL-01-CZ-8890), Score: 97	v3: Hyundai Creta (DL-01-CZ-8890), Score: 97	v3: Hyundai Creta (DL-01-CZ-8890), Score: 97
+Vehicle 4	v2: Toyota Fortuner (KA-05-MN-4321), Score: 92	v2: Toyota Fortuner (KA-05-MN-4321), Score: 92	v2: Toyota Fortuner (KA-05-MN-4321), Score: 92
+Vehicle 5	v1: BMW 5 Series (MH-12-AB-2026), Score: 80	v1: BMW 5 Series (MH-12-AB-2026), Score: 78	v1: BMW 5 Series (MH-12-AB-2026), Score: 78
+4. Conclusion: Where Are the Displayed Vehicles Coming From?
+
+The vehicles currently shown on the "My Vehicles" screen are coming from localStorage (or hardcoded demo data from src/data.ts), NOT from SQLite.
+
+Why: The frontend cannot reach the backend server to pull the 5 SQLite records because uvicorn has not been started yet.
+Evidence: The Maruti Suzuki Swift (MH13AB1234) and the updated BMW 5 Series health score (80 vs 78) that exist in autoinspect.db will not appear in the UI until the backend is started.
+5. How to Check Browser Network Logs Manually
+
+Because an agent cannot view your local browser's GUI, follow these steps in your browser:
+
+Open http://localhost:8443 in Chrome, Edge, or Firefox.
+Press F12 (or right-click anywhere and select Inspect) to open Developer Tools.
+Click the Network tab at the top.
+Filter by Fetch/XHR.
+Refresh the page (Ctrl + R or F5).
+Observe the request:
+Name: vehicles (URL: http://127.0.0.1:8000/api/vehicles)
+Status: You will see (failed) net::ERR_CONNECTION_REFUSED in red as long as the backend is not running.
+Click the Console tab:
+You will see the fallback warning: Cannot connect to API backend at http://127.0.0.1:8000/api/vehicles (Failed to fetch). Backend service may be offline.
+6. How to Connect the Live Frontend to SQLite
+
+To make the frontend immediately pull and display the live SQLite records:
+
+Open a terminal and start the backend server:
+powershell
+cd "c:\Users\SARASWATI\OneDrive\Desktop\AutoInspect-AI-Full-Backup\code of UI\backend"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+Refresh http://localhost:8443 in your browser.
+In the browser DevTools Network tab, GET http://127.0.0.1:8000/api/vehicles will show Status: 200 OK.
+The My Vehicles screen will immediately display all 5 vehicles from SQLite, including the Maruti Suzuki Swift.
